@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NLA Court — Internet Court × Arkhai × GenLayer</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; line-height: 1.5; }
+  header { border-bottom: 2px solid currentColor; padding-bottom: 12px; margin-bottom: 20px; }
+  h1 { margin: 0 0 4px; font-size: 1.6rem; }
+  .logos { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+  .logo { border: 1px solid currentColor; border-radius: 999px; padding: 2px 12px; font-weight: 600; font-size: .85rem; }
+  .muted { opacity: .7; font-size: .9rem; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; }
+  button { padding: 10px 16px; font-size: 1rem; border-radius: 8px; border: 1px solid currentColor; background: none; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: wait; }
+  button.primary { font-weight: 700; }
+  .kind { display: flex; gap: 12px; align-items: center; margin: 8px 0; }
+  .card { border: 1px solid currentColor; border-radius: 10px; padding: 14px 16px; margin: 14px 0; }
+  .verdict-release { border-color: green; } .verdict-refund { border-color: crimson; }
+  .verdict-word { font-size: 1.6rem; font-weight: 800; text-transform: uppercase; }
+  .verdict-release .verdict-word { color: green; } .verdict-refund .verdict-word { color: crimson; }
+  ol.timeline { list-style: none; padding: 0; }
+  ol.timeline li { padding: 10px 12px; border-left: 4px solid #888; margin: 8px 0; }
+  ol.timeline li.done { border-left-color: green; }
+  code, .mono { font-family: ui-monospace, monospace; font-size: .85em; word-break: break-all; }
+  a { color: inherit; }
+  .ok { color: green; font-weight: 700; } .bad { color: crimson; font-weight: 700; }
+  #status { font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚖️ NLA Court — demo lab</h1>
+  <div class="logos"><span class="logo">Internet Court</span><span class="logo">Arkhai / Alkahest</span><span class="logo">GenLayer</span></div>
+  <p class="muted">Freelance delivery escrow, judged by a GenLayer AI jury instead of one AI.
+  Buyer locks <b>100 tGEN</b> in an Arkhai NLA escrow on Base Sepolia; the jury rules
+  <b>release</b> or <b>refund</b>; the verdict executes on-chain. Manual Demo Relay.</p>
+</header>
+
+<div class="kind">
+  <span>Delivery case:</span>
+  <label><input type="radio" name="kind" value="bad" checked> <b>Failing</b> — 121 words, 0 sources (expect refund ~30)</label>
+  <label><input type="radio" name="kind" value="good"> <b>Good</b> — 306 words, 4 sources (expect release 100)</label>
+</div>
+
+<div class="controls">
+  <button id="b1" onclick="doStep('create')">1 · Create escrow</button>
+  <button id="b2" onclick="doStep('submit')">2 · Submit delivery</button>
+  <button id="b3" onclick="doStep('ask')">3 · Ask GenLayer</button>
+  <button id="b4" onclick="doStep('enforce')">4 · Release / Refund</button>
+  <button class="primary" id="bfull" onclick="doRun()">▶ Run full demo</button>
+</div>
+<p>Status: <span id="status">idle</span> <span id="busy" class="muted"></span></p>
+<p class="muted" id="balances"></p>
+
+<div id="verdict"></div>
+
+<h2>Case timeline</h2>
+<ol class="timeline" id="timeline"><li class="muted">No case yet — click step 1 or Run full demo.</li></ol>
+
+<h2>Demand</h2>
+<p class="card" id="demand"></p>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const kind = () => document.querySelector('input[name="kind"]:checked').value;
+const short = (h) => h ? h.slice(0, 10) + '…' + h.slice(-6) : '';
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+  return r.json();
+}
+async function doStep(step) { await api('/api/step', { step, kind: kind() }); refresh(); }
+async function doRun() { await api('/api/run', { kind: kind() }); refresh(); }
+
+const STEP_LABELS = {
+  create_escrow: '1 · Escrow created — 100 tGEN locked',
+  submit_delivery: '2 · Delivery submitted (string obligation)',
+  genlayer_open_case: '3a · GenLayer case opened',
+  genlayer_adjudicate: '3b · Jury adjudicating…',
+  genlayer_verdict: '3c · GenLayer verdict',
+  request_arbitration: '4a · Arbitration requested',
+  arbitrate: '4b · Verdict enforced on Base Sepolia',
+  settle_collect: '4c · Funds collected (seller)',
+  refund_wait_expiry: '4c · Refund: waiting for escrow expiry (collect cannot refund)',
+  settle_reclaim: '4d · Buyer reclaimed refund (reclaimExpired)',
+};
+
+async function refresh() {
+  const s = await api('/api/state');
+  $('status').textContent = s.status || 'idle';
+  $('busy').textContent = s.busy ? `— ${esc(s.busy.label)} running…` : '';
+  $('demand').textContent = s.demand || '';
+  const dis = !!s.busy;
+  ['b1', 'b2', 'b3', 'b4', 'bfull'].forEach((id) => $(id).disabled = dis);
+
+  const v = s.verdict;
+  if (v && v.verdict) {
+    $('verdict').innerHTML = `<div class="card verdict-${esc(v.verdict)}">
+      <div class="verdict-word">${esc(v.verdict)} · ${esc(v.score)}/100</div>
+      <p>${esc(v.reasoning || '')}</p>
+      <p class="muted">Decision on-chain: ${s.decision === undefined ? '—' : (s.decision ? 'RELEASE (arbitrate true) — seller collects' : 'REFUND (arbitrate false) — buyer reclaims')}</p>
+      ${s.post ? `<p>Balances after: buyer ${esc(s.post.buyerTgen)} tGEN · seller ${esc(s.post.sellerTgen)} tGEN
+      ${s.verified === undefined ? '' : (s.verified ? '· <span class="ok">✓ verified</span>' : '· <span class="bad">✗ NOT verified</span>')}</p>` : ''}
+      ${s.error ? `<p class="bad">Error: ${esc(s.error)}</p>` : ''}
+    </div>`;
+  } else {
+    $('verdict').innerHTML = s.error ? `<div class="card"><p class="bad">Error: ${esc(s.error)}</p></div>` : '';
+  }
+
+  const tl = $('timeline');
+  if (s.steps && s.steps.length) {
+    tl.innerHTML = s.steps.map((st) => `<li class="done">
+      <b>${esc(STEP_LABELS[st.name] || st.name)}</b> <span class="muted">${esc(st.at || '')}${st.ms !== undefined ? ` · ${(st.ms / 1000).toFixed(1)}s` : ''}</span><br>
+      ${st.tx ? `<span class="mono">tx <a href="${esc(st.link)}" target="_blank" rel="noopener">${esc(short(st.tx))}</a></span><br>` : ''}
+      ${st.escrowUid ? `<span class="mono">escrow ${esc(short(st.escrowUid))}</span><br>` : ''}
+      ${st.fulfillmentUid ? `<span class="mono">fulfillment ${esc(short(st.fulfillmentUid))}</span><br>` : ''}
+      ${st.verdict ? `<span>verdict <b>${esc(st.verdict)}</b> · score ${esc(st.score)}</span><br>` : ''}
+      ${st.reasoning ? `<span class="muted">${esc(st.reasoning)}</span><br>` : ''}
+      ${st.decision ? `<span>${esc(st.decision)}</span><br>` : ''}
+      ${st.collectedBy ? `<span>collected by ${esc(st.collectedBy)}</span><br>` : ''}
+      ${st.note ? `<span class="muted">${esc(st.note)}</span><br>` : ''}
+      ${st.expiresAt ? `<span class="muted">escrow expires ${esc(st.expiresAt)}</span><br>` : ''}
+      ${st.kind ? `<span>delivery: ${esc(st.kind)} · ${esc(st.words)} words</span>` : ''}
+    </li>`).join('');
+  } else {
+    tl.innerHTML = '<li class="muted">No case yet — click step 1 or Run full demo.</li>';
+  }
+}
+async function refreshBalances() {
+  try {
+    const b = await api('/api/balances');
+    $('balances').textContent = `Wallets — buyer ${b.buyer.tgen} tGEN (${b.buyer.eth.slice(0, 8)} wei ETH) · seller ${b.seller.tgen} tGEN · relayer ${b.relayer.tgen} tGEN`;
+  } catch { /* server starting */ }
+}
+refresh(); refreshBalances();
+setInterval(refresh, 5000);
+setInterval(refreshBalances, 15000);
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+node_modules/
+keys/
+.env
+.venv/
+__pycache__/
+*.pyc
+runs/
+state.json
+server.log
+*.log
+.muse-github-snapshot-sync.json

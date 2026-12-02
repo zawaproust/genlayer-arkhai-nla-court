@@ -1,0 +1,9 @@
+networks:
+  default: studionet
+
+  studionet: {}
+
+paths:
+  contracts: "contracts"
+
+environment: .env
